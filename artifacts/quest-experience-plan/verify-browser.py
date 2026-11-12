@@ -1,8 +1,9 @@
-"""Exercise slide toolbar reflow, pointer and keyboard behavior in Chromium."""
+"""Verify slide toolbar reflow or the quest reading-order interaction."""
 import argparse
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from verify_flip import QUEST_URL, run_flip
 
 URL = "http://127.0.0.1:8080/slides/"
 CONTROLS = {"search": "#btn-search", "index": "#btn-drawer", "help": "#btn-help", "fullscreen": "#btn-fullscreen"}
@@ -85,20 +86,32 @@ def run_case(browser, width):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--suite", choices=["reflow"], required=True)
-    parser.add_argument("--out", type=Path, default=Path(__file__).with_name("e2-w2-reflow.json"))
+    parser.add_argument("--suite", choices=["reflow", "flip"], required=True)
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    default = Path(__file__).with_name("e3-w1-flip.json" if args.suite == "flip" else "e2-w2-reflow.json")
+    output = args.out or default
+    if args.suite == "flip" and output.exists():
+        parser.error("choose a new --out path to preserve existing FLIP evidence")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
-            cases = [run_case(browser, width) for width in (320, 882, 1440)]
+            cases = run_flip(browser) if args.suite == "flip" else [
+                run_case(browser, width) for width in (320, 882, 1440)
+            ]
         finally:
             browser.close()
-    failures = [{"width": c["width"], "check": k} for c in cases for k, v in c["checks"].items() if not v]
-    report = {"suite": args.suite, "url": URL, "cases": cases, "failures": failures, "passed": not failures}
-    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps({"passed": report["passed"], "failures": failures, "output": str(args.out)}, indent=2))
-    return 1 if failures else 0
+    failures = [
+        {**{key: c[key] for key in ("width", "scenario") if key in c}, "check": k}
+        for c in cases for k, v in c["checks"].items() if not v
+    ]
+    report = {
+        "suite": args.suite, "url": QUEST_URL if args.suite == "flip" else URL,
+        "cases": cases, "failures": failures, "passed": bool(cases) and not failures,
+    }
+    output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(json.dumps({"passed": report["passed"], "failures": failures, "output": str(output)}, indent=2))
+    return 0 if report["passed"] else 1
 
 
 if __name__ == "__main__":
