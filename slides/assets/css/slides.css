@@ -3215,6 +3215,7 @@ html.is-embedded .only-standalone {
 }
 
 @media (max-width: 640px) {
+  .deck-toolbar { gap: var(--s-05); padding-inline: var(--s-1); }
   .s1-canvas { grid-template-columns: minmax(0, 1fr); padding-top: var(--s-5); }
   .s1-arrow { transform: rotate(90deg); justify-self: center; }
   .s1-cast { grid-template-columns: minmax(0, 1fr); }
