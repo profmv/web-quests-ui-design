@@ -115,11 +115,11 @@ document.addEventListener("keydown", (ev) => {
 });
 window.addEventListener("resize", fecharBalao);
 
-/** Shows a short toast. tipo: ok | warn | bad | info */
-export function aviso(texto, tipo = "info") {
+/** Shows a short toast, optionally with an entrance effect. tipo: ok | warn | bad | info */
+export function aviso(texto, tipo = "info", { animar = true } = {}) {
   const regiao = document.getElementById("avisos");
   if (!regiao) return;
-  const t = el("div", { class: `toast toast-${tipo} anim-pop` }, [texto]);
+  const t = el("div", { class: `toast toast-${tipo}${animar ? " anim-pop" : ""}` }, [texto]);
   while (regiao.children.length >= 2) regiao.firstElementChild.remove();
   regiao.append(t);
   setTimeout(() => t.remove(), 4200);

@@ -29,6 +29,7 @@ const TRILHA = [
   { tipo: "final" },
 ];
 const TOTAL = 8;
+const movimentoReduzido = matchMedia("(prefers-reduced-motion: reduce)");
 
 const dom = {
   shell: document.getElementById("shell"),
@@ -45,6 +46,7 @@ const dom = {
   campoPista: document.getElementById("campo-pista"),
   formato: document.getElementById("pista-formato"),
   retorno: document.getElementById("pista-retorno"),
+  pistaAprovada: document.getElementById("pista-aprovada"),
   btnAbrir: document.getElementById("btn-abrir"),
   caixaDicas: document.getElementById("caixa-dicas"),
   dicas: document.getElementById("dicas"),
@@ -68,6 +70,8 @@ let vista = null;
 let bancadaAtual = null;
 let jogoAtual = null;
 let confirmarRecomeco = false;
+let tentativaPendente = null;
+let efeitoAprovacao = null;
 
 /* ---------------- Boot ---------------- */
 
@@ -123,6 +127,9 @@ function proximaVista() {
 /* ---------------- Events ---------------- */
 
 function ligarEventos() {
+  movimentoReduzido.addEventListener?.("change", ({ matches }) => {
+    if (matches) cancelarAprovacao();
+  });
   dom.formPista.addEventListener("submit", (ev) => {
     ev.preventDefault();
     conferirPista();
@@ -344,6 +351,8 @@ function liberado(item) {
 }
 
 function limparPaineis() {
+  tentativaPendente = null;
+  cancelarAprovacao();
   bancadaAtual?.destruir?.();
   bancadaAtual = null;
   jogoAtual?.destruir?.();
@@ -354,6 +363,9 @@ function limparPaineis() {
   dom.caixaDicas.hidden = true;
   dom.caixaConceitos.hidden = true;
   dom.retorno.replaceChildren();
+  dom.retorno.hidden = false;
+  dom.pistaAprovada.replaceChildren();
+  dom.pistaAprovada.hidden = true;
 }
 
 function irPara(item) {
@@ -584,7 +596,7 @@ function renderizarConceitos(conceitos) {
 }
 
 async function conferirPista() {
-  if (vista?.tipo !== "lock") return;
+  if (vista?.tipo !== "lock" || dom.btnAbrir.disabled) return;
   const i = vista.i;
   const c = conteudos[i];
   const bruto = dom.campoPista.value.trim();
@@ -593,12 +605,15 @@ async function conferirPista() {
     dom.retorno.replaceChildren(el("p", { class: "callout callout-warn", text: "Digitem a pista antes de abrir." }));
     return;
   }
+  const tentativa = Symbol();
+  tentativaPendente = tentativa;
   dom.btnAbrir.disabled = true;
   dom.retorno.replaceChildren(el("p", { class: "small muted", text: "Conferindo a chave..." }));
   const proximo = await decifrarBloco(etapasJson.etapas[i + 1], bruto, etapasJson.iteracoes);
-  dom.btnAbrir.disabled = false;
+  if (tentativaPendente !== tentativa) return;
 
   if (proximo) {
+    tentativaPendente = null;
     conteudos[i + 1] = proximo;
     estado.respostas[i] = bruto;
     estado.abertas[i] = Date.now() - estado.startedAt;
@@ -613,10 +628,8 @@ async function conferirPista() {
     if (i === TOTAL - 1) estado.completedAt = Date.now();
     salvarEstado(estado);
     dom.campoPista.disabled = true;
-    dom.btnAbrir.disabled = true;
     dom.props.querySelector(".bench-props")?.setAttribute("data-resolvida", "true");
-    dom.retorno.replaceChildren(el("p", { class: "callout callout-ok" }, [icone("unlock"), " Fechadura aberta."]));
-    aviso(`Fechadura ${i} aberta.`, "ok");
+    aviso(`Fechadura ${i} aberta.`, "ok", { animar: false });
     renderizarTrilha();
     renderizarMochila();
     renderizarDicas(i);
@@ -624,9 +637,12 @@ async function conferirPista() {
     return;
   }
 
+  const h = await sha256Hex(`${c.sal}|${n}`);
+  if (tentativaPendente !== tentativa) return;
+  tentativaPendente = null;
+  dom.btnAbrir.disabled = false;
   estado.erros[i] = (estado.erros[i] || 0) + 1;
   salvarEstado(estado);
-  const h = await sha256Hex(`${c.sal}|${n}`);
   const armadilha = (c.armadilhas || []).find((a) => a.h === h);
   const msg = armadilha
     ? armadilha.msg
@@ -635,18 +651,28 @@ async function conferirPista() {
   dom.campoPista.select();
 }
 
+function cancelarAprovacao() {
+  efeitoAprovacao?.cancel();
+  efeitoAprovacao = null;
+}
+
 function mostrarAprovacao(i, recente) {
   const c = conteudos[i];
   const alvo = document.getElementById("aprovacao");
   if (!alvo) return;
+  dom.retorno.replaceChildren();
+  dom.retorno.hidden = true;
+  dom.pistaAprovada.replaceChildren(el("p", { class: "callout callout-ok" }, [icone("unlock"), " Fechadura aberta."]));
+  dom.pistaAprovada.hidden = false;
   const seguinte = TRILHA[TRILHA.findIndex((t) => t.tipo === "lock" && t.i === i) + 1];
   const btn = el("button", { type: "button", class: "btn btn-primary", onclick: () => irPara(seguinte) }, [
     seguinte.tipo === "jogo" ? `Ir para o intervalo: ${seguinte.nome}` : seguinte.tipo === "final" ? "Abrir missão Figma" : "Próxima fechadura",
     icone("arrow-right"),
   ]);
+  const selo = el("div", { class: "comment-avatar is-ok", "aria-hidden": "true" }, [icone("check")]);
   alvo.replaceChildren(
-    el("article", { class: `comment comment-approved${recente ? " anim-pop" : ""}` }, [
-      el("div", { class: "comment-avatar is-ok", "aria-hidden": "true" }, [icone("check")]),
+    el("article", { class: "comment comment-approved" }, [
+      selo,
       el("div", { class: "comment-body" }, [
         el("p", { class: "comment-text", text: c.aprovacao }),
         el("p", { class: "learned" }, [el("strong", { text: "Aprendizado: " }), c.aprendizado]),
@@ -654,10 +680,23 @@ function mostrarAprovacao(i, recente) {
       ]),
     ])
   );
-  if (recente) {
-    alvo.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
-    btn.focus();
-  }
+  if (!recente) return;
+  mostrarPainel("canvas");
+  btn.focus();
+
+  if (movimentoReduzido.matches || typeof selo.animate !== "function" || !selo.getClientRects().length) return;
+  const estilo = getComputedStyle(selo);
+  const tempo = estilo.getPropertyValue("--t-med").trim();
+  const duracao = Number.parseFloat(tempo) * (tempo.endsWith("ms") ? 1 : 1000);
+  if (!Number.isFinite(duracao) || duracao <= 0) return;
+  const efeito = selo.animate(
+    [{ opacity: 0.55 }, { opacity: 1 }],
+    { duration: duracao, easing: estilo.getPropertyValue("--ease").trim() || "ease-out" }
+  );
+  efeitoAprovacao = efeito;
+  efeito.addEventListener("finish", () => {
+    if (efeitoAprovacao === efeito) efeitoAprovacao = null;
+  }, { once: true });
 }
 
 /* ---------------- Interlude (minigame) ---------------- */
