@@ -1,11 +1,18 @@
-"""Verify slide toolbar reflow or the quest reading-order interaction."""
+"""Verify slide toolbar reflow, quest reading order, or lock feedback."""
 import argparse
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from verify_feedback import run_feedback
 from verify_flip import QUEST_URL, run_flip
 
 URL = "http://127.0.0.1:8080/slides/"
+QUEST_SUITES = {"flip": run_flip, "feedback": run_feedback}
+DEFAULT_OUTPUT = {
+    "reflow": "e2-w2-reflow.json",
+    "flip": "e3-w1-flip.json",
+    "feedback": "e3-w2-feedback.json",
+}
 CONTROLS = {"search": "#btn-search", "index": "#btn-drawer", "help": "#btn-help", "fullscreen": "#btn-fullscreen"}
 PANELS = {"search": "#deck-search-modal", "index": "#deck-drawer", "help": "#deck-help-modal"}
 
@@ -86,17 +93,17 @@ def run_case(browser, width):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--suite", choices=["reflow", "flip"], required=True)
+    parser.add_argument("--suite", choices=DEFAULT_OUTPUT, required=True)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    default = Path(__file__).with_name("e3-w1-flip.json" if args.suite == "flip" else "e2-w2-reflow.json")
-    output = args.out or default
-    if args.suite == "flip" and output.exists():
-        parser.error("choose a new --out path to preserve existing FLIP evidence")
+    output = args.out or Path(__file__).with_name(DEFAULT_OUTPUT[args.suite])
+    quest_suite = QUEST_SUITES.get(args.suite)
+    if quest_suite and output.exists():
+        parser.error("choose a new --out path to preserve existing quest evidence")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
-            cases = run_flip(browser) if args.suite == "flip" else [
+            cases = quest_suite(browser) if quest_suite else [
                 run_case(browser, width) for width in (320, 882, 1440)
             ]
         finally:
@@ -106,7 +113,7 @@ def main():
         for c in cases for k, v in c["checks"].items() if not v
     ]
     report = {
-        "suite": args.suite, "url": QUEST_URL if args.suite == "flip" else URL,
+        "suite": args.suite, "url": QUEST_URL if quest_suite else URL,
         "cases": cases, "failures": failures, "passed": bool(cases) and not failures,
     }
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
