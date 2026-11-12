@@ -20,18 +20,77 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
   const inspecao = el("div");
   const lista = el("ol", { class: "order-list", "aria-label": "Ordem de leitura" });
   const exp = caixaExport("Sequência");
+  const status = el("p", { class: "sr-only", role: "status" });
+  const movimentoReduzido = matchMedia("(prefers-reduced-motion: reduce)");
+  const animacoes = new Set();
 
   function contraste(e) {
     return razaoContraste(e.cor, e.fundo);
+  }
+
+  function cancelarAnimacoes() {
+    for (const animacao of animacoes) animacao.cancel();
+    animacoes.clear();
+  }
+
+  function aoMudarPreferencia({ matches }) {
+    if (matches) cancelarAnimacoes();
+  }
+
+  function medirLinhas() {
+    const area = lista.getBoundingClientRect();
+    const posicoes = new Map();
+    if (!area.width || !area.height) return posicoes;
+    for (const linha of lista.children) {
+      const { left, top, width, height } = linha.getBoundingClientRect();
+      if (width && height) {
+        posicoes.set(linha.dataset.id, { linha, x: left - area.left, y: top - area.top });
+      }
+    }
+    return posicoes;
   }
 
   function mover(id, delta) {
     const i = s.ordem.indexOf(id);
     const j = i + delta;
     if (j < 0 || j >= s.ordem.length) return;
+
+    // Read the current visual positions before canceling a previous swap.
+    const antes = !movimentoReduzido.matches && typeof lista.animate === "function" ? medirLinhas() : null;
+    cancelarAnimacoes();
     [s.ordem[i], s.ordem[j]] = [s.ordem[j], s.ordem[i]];
-    desenhar();
-    lista.querySelector(`[data-id="${id}"] .${delta < 0 ? "up" : "down"}`)?.focus();
+    desenharCartao();
+    desenharOrdem();
+
+    const linhaMovida = lista.children[j];
+    const botao = linhaMovida.querySelector(delta < 0 ? ".up:enabled" : ".down:enabled")
+      ?? linhaMovida.querySelector("button:enabled");
+    botao?.focus();
+    status.textContent = `${id}: posição ${j + 1} de ${s.ordem.length}.`;
+
+    if (antes?.size) {
+      const depois = medirLinhas();
+      for (const [chave, { linha, x, y }] of depois) {
+        const anterior = antes.get(chave);
+        if (!anterior) continue;
+        const dx = anterior.x - x;
+        const dy = anterior.y - y;
+        if (!dx && !dy) continue;
+
+        const animacao = linha.animate(
+          [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
+          { duration: 220, easing: "ease-out" }
+        );
+        animacoes.add(animacao);
+        animacao.addEventListener("finish", () => animacoes.delete(animacao), { once: true });
+      }
+    }
+  }
+
+  function selecionar(id) {
+    selecionado = id;
+    desenharCartao();
+    desenharInspecao();
   }
 
   function elemento(e) {
@@ -44,8 +103,7 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
       "aria-label": `${e.id}: ${e.rotulo}, posição ${pos} na ordem`,
       "aria-pressed": String(e.id === selecionado),
       onclick: () => {
-        selecionado = e.id;
-        desenhar();
+        selecionar(e.id);
         card.querySelector(`[data-elemento="${e.id}"]`)?.focus({ preventScroll: true });
       },
     }, [
@@ -55,7 +113,7 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
     ]);
   }
 
-  function desenhar() {
+  function desenharCartao() {
     const E = (id) => elemento(porId[id]);
     card.replaceChildren(
       el("div", { class: "read-row" }, [E("A"), E("G")]),
@@ -64,6 +122,9 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
       E("D"),
       el("div", { class: "read-row read-actions" }, [E("E"), E("F")])
     );
+  }
+
+  function desenharInspecao() {
     const e = porId[selecionado];
     const medidas = [
       ["Tamanho", `${e.tamanho}px`],
@@ -77,6 +138,12 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
       inspetor(medidas)
     );
     compacto.replaceChildren(el("strong", { text: `${e.id} · ${e.rotulo}` }), inspetor(medidas));
+    listaCamadas(camadas, [{ id: "card", nome: "Card do evento", icone: "frame" }, ...config.elementos.map((k) => ({ id: k.id, nome: `${k.id} · ${k.rotulo}`, icone: k.area === "botao" ? "rect" : "text", nivel: 1 }))], selecionado, (id) => {
+      if (id !== "card") selecionar(id);
+    });
+  }
+
+  function desenharOrdem() {
     lista.replaceChildren(
       ...s.ordem.map((id, i) =>
         el("li", { class: "order-item", "data-id": id }, [
@@ -88,18 +155,22 @@ export function montar({ canvas, props, camadas, config, rascunho, salvar }) {
       )
     );
     exp.definir(s.ordem.join(""));
-    listaCamadas(camadas, [{ id: "card", nome: "Card do evento", icone: "frame" }, ...config.elementos.map((k) => ({ id: k.id, nome: `${k.id} · ${k.rotulo}`, icone: k.area === "botao" ? "rect" : "text", nivel: 1 }))], selecionado, (id) => {
-      if (id === "card") return;
-      selecionado = id;
-      desenhar();
-    });
     salvar(s);
   }
 
   props.replaceChildren(
     secao("Inspetor", [inspecao], "search"),
-    secao("Ordem de leitura (1 = primeiro)", [lista, exp.no], "layers")
+    secao("Ordem de leitura (1 = primeiro)", [lista, exp.no, status], "layers")
   );
-  desenhar();
-  return { destruir() {}, resumo: () => ({ ordem: s.ordem.join("") }) };
+  desenharCartao();
+  desenharInspecao();
+  desenharOrdem();
+  movimentoReduzido.addEventListener?.("change", aoMudarPreferencia);
+  return {
+    destruir() {
+      movimentoReduzido.removeEventListener?.("change", aoMudarPreferencia);
+      cancelarAnimacoes();
+    },
+    resumo: () => ({ ordem: s.ordem.join("") }),
+  };
 }
